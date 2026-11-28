@@ -1,0 +1,49 @@
+{
+  "name": "@maxanstey-meridian/openapi-parse",
+  "version": "0.1.0",
+  "description": "Runtime AJV (JSON Schema 2020-12) validation and static TypeScript typing from OpenAPI 3.1 documents and openapi-typescript schemas",
+  "homepage": "https://github.com/maxanstey-meridian/openapi-parse#readme",
+  "bugs": {
+    "url": "https://github.com/maxanstey-meridian/openapi-parse/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maxanstey-meridian/openapi-parse.git"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "oxlint .",
+    "lint:fix": "oxlint --fix .",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "prepublishOnly": "pnpm build && pnpm test"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.43.0",
+    "oxlint": "^1.74.0",
+    "typescript": "^6.0.2",
+    "vitest": "^3.2.4"
+  },
+  "packageManager": "pnpm@10.24.0"
+}

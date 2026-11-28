@@ -1,0 +1,41 @@
+version: "3"
+
+tasks:
+  build:
+    desc: Compile TypeScript library and declarations to dist/
+    cmds:
+      - pnpm build
+
+  test:
+    desc: Run unit and type tests
+    cmds:
+      - pnpm test
+
+  lint:
+    desc: Lint and auto-fix with oxlint
+    cmds:
+      - pnpm lint:fix
+
+  lint:check:
+    desc: Check lint rules without modifying files
+    cmds:
+      - pnpm lint
+
+  format:
+    desc: Format all files with oxfmt
+    cmds:
+      - pnpm format
+
+  format:check:
+    desc: Check formatting without modifying files
+    cmds:
+      - pnpm format:check
+
+  check:
+    desc: Run format check, lint, typecheck, tests, and build
+    cmds:
+      - task: format:check
+      - task: lint:check
+      - pnpm check
+      - task: test
+      - task: build
