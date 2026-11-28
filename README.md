@@ -11,7 +11,7 @@ Use it wherever a client or test reads untyped JSON — especially Playwright's 
 
 ## Prerequisites
 
-- **ESM TypeScript or JavaScript project** — the package ships `"type": "module"` with `.d.ts` declarations.
+- **Node.js `>=22.12`** — ships ESM (`"type": "module"`) with `"default"` export so both ESM `import` and CommonJS `require()` (including Playwright) work out of the box via native `require(esm)`.
 - **`openapi-typescript`** (optional) — generates the `paths` and `components` types you pass to `createOpenApiParser`.
 
 ## Install
