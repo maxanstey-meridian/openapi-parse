@@ -916,4 +916,61 @@ describe("createOpenApiParser", () => {
     expect(parser.formatErrors(null)).toBe("No errors");
     expect(parser.formatErrors(undefined)).toBe("No errors");
   });
+
+  it("supports OpenAPI status ranges (1XX-5XX) and default in responseValidator", () => {
+    const statusRangeDoc = {
+      openapi: "3.1.0",
+      info: { title: "Status Range API", version: "1.0.0" },
+      paths: {
+        "/api/status-ranges": {
+          get: {
+            responses: {
+              "4XX": {
+                description: "Client error",
+                content: {
+                  "application/problem+json": {
+                    schema: {
+                      type: "object",
+                      required: ["title", "status"],
+                      properties: {
+                        title: { type: "string" },
+                        status: { type: "integer" },
+                      },
+                    },
+                  },
+                },
+              },
+              default: {
+                description: "Fallback error",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      required: ["message"],
+                      properties: {
+                        message: { type: "string" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+    const rangeParser = createOpenApiParser<Record<string, never>>(statusRangeDoc);
+
+    const validate4xx = rangeParser.responseValidator("/api/status-ranges", "get", "4XX");
+    expect(validate4xx({ title: "Bad Request", status: 400 })).toBe(true);
+    expect(validate4xx({ title: "Bad Request" })).toBe(false);
+
+    const validateDefault = rangeParser.responseValidator("/api/status-ranges", "get", "default");
+    expect(validateDefault({ message: "Unexpected error" })).toBe(true);
+    expect(validateDefault({ message: 123 })).toBe(false);
+
+    expect(() => rangeParser.responseValidator("/api/status-ranges", "get", "5XX")).toThrow(
+      /GET \/api\/status-ranges with status 5XX/,
+    );
+  });
 });

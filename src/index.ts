@@ -57,6 +57,8 @@ export interface CreateOpenApiParserOptions {
 
 export type HttpMethod = "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace";
 
+export type ResponseStatusCode = number | `${1 | 2 | 3 | 4 | 5}XX` | "default";
+
 // The methods a path actually offers: drops `?: never` arms and `parameters`,
 // so a wrong HTTP verb is a compile error naming the offered ones.
 export type Methods<TPaths, P extends keyof TPaths> = {
@@ -194,7 +196,7 @@ export interface OpenApiParser<TPaths, TComponents = never> {
   readonly responseValidator: <T = unknown>(
     path: string,
     method: string,
-    status?: number,
+    status?: ResponseStatusCode,
     contentType?: string,
   ) => ValidateFunction<T>;
   /** Validates `data` against the route's OpenAPI response schema and returns its static type. */
@@ -389,7 +391,7 @@ export const createOpenApiParser = <TPaths, TComponents = never>(
   const responseValidator = <T = unknown>(
     path: string,
     method: string,
-    status = 200,
+    status: ResponseStatusCode = 200,
     contentType?: string,
   ): ValidateFunction<T> => {
     const contextLabel = `${method.toUpperCase()} ${path}`;

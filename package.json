@@ -1,6 +1,6 @@
 {
   "name": "@maxanstey-meridian/openapi-parse",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Runtime AJV (JSON Schema 2020-12) validation and static TypeScript typing from OpenAPI 3.1 documents and openapi-typescript schemas",
   "homepage": "https://github.com/maxanstey-meridian/openapi-parse#readme",
   "bugs": {
