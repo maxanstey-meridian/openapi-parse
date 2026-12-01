@@ -854,6 +854,12 @@ describe("createOpenApiParser", () => {
     expect(() => parser.parameterValidator("/api/ref-malformed", "delete", "query", "any")).toThrow(
       /External or unsupported \$ref.*DELETE \/api\/ref-malformed/,
     );
+
+    for (const key of ["constructor", "toString", "valueOf", "__proto__"]) {
+      expect(() => parser.componentValidator(key)).toThrow(
+        `No component schema named "${key}" in the OpenAPI document`,
+      );
+    }
   });
 
   it("parses request bodies with parseRequestBody for default JSON and explicit contentType", () => {

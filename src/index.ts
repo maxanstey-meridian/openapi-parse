@@ -314,6 +314,13 @@ interface ResolvedLocalRef {
   readonly pointer: string;
 }
 
+// Local-only `$ref` resolver kept inline because `createOpenApiParser` is synchronous and keeps
+// the unrewritten document under AJV's `openapi#` root so cyclic `#/components/schemas/*` pointers
+// compile natively, with runtime dependencies limited to `ajv` and `ajv-formats`. Checked
+// candidates: `@apidevtools/json-schema-ref-parser` (16.x) and `@scalar/openapi-parser` (0.29.x)
+// dereference asynchronously and rewrite schemas; `@hyperjump/json-pointer` (2.x) and `jsonpointer`
+// (5.x) evaluate raw pointers without URI-fragment decoding, `$ref` chain traversal, or cycle
+// detection.
 const resolveLocalRef = (
   document: OpenApiDocument,
   candidate: Record<string, unknown>,
@@ -515,6 +522,10 @@ export const createOpenApiParser = <TPaths, TComponents = never>(
   };
 
   const componentValidator = <T = unknown>(name: string): ValidateFunction<T> => {
+    const schemas = document.components?.schemas;
+    if (!isRecord(schemas) || !Object.hasOwn(schemas, name)) {
+      throw new Error(`No component schema named "${name}" in the OpenAPI document`);
+    }
     const pointer = `${OPENAPI_SCHEMA_ID}#/components/schemas/${escapePointer(name)}`;
     const validate = ajv.getSchema<T>(pointer);
     if (validate === undefined) {
