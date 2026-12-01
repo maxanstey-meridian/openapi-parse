@@ -3,8 +3,26 @@ import Ajv2020, { type ValidateFunction } from "ajv/dist/2020.js";
 
 export type { ValidateFunction };
 
+export type ParameterLocation = "path" | "query" | "header" | "cookie";
+
+export interface OpenApiReferenceObject {
+  readonly $ref: string;
+}
+
+export interface OpenApiParameterObject {
+  readonly name: string;
+  readonly in: ParameterLocation | (string & {});
+  readonly required?: boolean;
+  readonly schema?: unknown;
+}
+
 export interface OpenApiResponseContent {
   readonly schema?: unknown;
+}
+
+export interface OpenApiRequestBodyObject {
+  readonly required?: boolean;
+  readonly content?: Record<string, OpenApiResponseContent>;
 }
 
 export interface OpenApiResponseObject {
@@ -13,14 +31,28 @@ export interface OpenApiResponseObject {
 }
 
 export interface OpenApiOperationObject {
-  readonly responses?: Record<string, OpenApiResponseObject>;
+  readonly parameters?: readonly (OpenApiParameterObject | OpenApiReferenceObject)[];
+  readonly requestBody?: OpenApiRequestBodyObject | OpenApiReferenceObject;
+  readonly responses?: Record<string, OpenApiResponseObject | OpenApiReferenceObject>;
+}
+
+export interface OpenApiPathItemObject {
+  readonly parameters?: readonly (OpenApiParameterObject | OpenApiReferenceObject)[];
+  readonly [key: string]: unknown;
 }
 
 export interface OpenApiDocument {
-  readonly paths?: Record<string, Record<string, OpenApiOperationObject | undefined> | undefined>;
+  readonly paths?: Record<string, OpenApiPathItemObject | undefined>;
   readonly components?: {
     readonly schemas?: Record<string, unknown>;
+    readonly requestBodies?: Record<string, OpenApiRequestBodyObject | OpenApiReferenceObject>;
+    readonly parameters?: Record<string, OpenApiParameterObject | OpenApiReferenceObject>;
+    readonly responses?: Record<string, OpenApiResponseObject | OpenApiReferenceObject>;
   };
+}
+
+export interface CreateOpenApiParserOptions {
+  readonly allErrors?: boolean;
 }
 
 export type HttpMethod = "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace";
@@ -90,6 +122,62 @@ export type ResponseBody<
   C extends string = DefaultJsonContentType<TPaths, P, M, S>,
 > = C extends keyof ContentOf<TPaths, P, M, S> ? ContentOf<TPaths, P, M, S>[C] : never;
 
+type RequestBodyContentOf<
+  TPaths,
+  P extends keyof TPaths,
+  M extends Methods<TPaths, P>,
+> = M extends keyof TPaths[P]
+  ? TPaths[P][M] extends { requestBody?: infer Body }
+    ? [NonNullable<Body>] extends [never]
+      ? never
+      : NonNullable<Body> extends { content: infer Content }
+        ? Content
+        : never
+    : never
+  : never;
+
+export type RequestBodyContentTypes<
+  TPaths,
+  P extends keyof TPaths,
+  M extends Methods<TPaths, P>,
+> = [RequestBodyContentOf<TPaths, P, M>] extends [never]
+  ? never
+  : Extract<keyof RequestBodyContentOf<TPaths, P, M>, string>;
+
+export type RequestBodyMethods<TPaths, P extends keyof TPaths> = {
+  [M in Methods<TPaths, P>]: [RequestBodyContentTypes<TPaths, P, M>] extends [never] ? never : M;
+}[Methods<TPaths, P>];
+
+export type JsonRequestBodyContentTypes<
+  TPaths,
+  P extends keyof TPaths,
+  M extends Methods<TPaths, P>,
+> = Extract<RequestBodyContentTypes<TPaths, P, M>, "application/json" | `${string}+json`>;
+
+type JsonRequestBodyMethods<TPaths, P extends keyof TPaths> = {
+  [M in Methods<TPaths, P>]: [JsonRequestBodyContentTypes<TPaths, P, M>] extends [never]
+    ? never
+    : M;
+}[Methods<TPaths, P>];
+
+type DefaultJsonRequestBodyContentType<
+  TPaths,
+  P extends keyof TPaths,
+  M extends Methods<TPaths, P>,
+> =
+  "application/json" extends JsonRequestBodyContentTypes<TPaths, P, M>
+    ? Extract<JsonRequestBodyContentTypes<TPaths, P, M>, "application/json">
+    : JsonRequestBodyContentTypes<TPaths, P, M>;
+
+export type RequestBody<
+  TPaths,
+  P extends keyof TPaths,
+  M extends Methods<TPaths, P>,
+  C extends string = DefaultJsonRequestBodyContentType<TPaths, P, M>,
+> = C extends keyof RequestBodyContentOf<TPaths, P, M>
+  ? RequestBodyContentOf<TPaths, P, M>[C]
+  : never;
+
 type ComponentSchemas<TComponents> = TComponents extends { schemas: infer Schemas }
   ? Schemas
   : never;
@@ -129,6 +217,41 @@ export interface OpenApiParser<TPaths, TComponents = never> {
       data: unknown,
     ): ResponseBody<TPaths, P, M, Extract<JsonStatuses<TPaths, P, M>, 200>>;
   };
+  /** Compiles and caches the AJV validator for a route's request body. */
+  readonly requestBodyValidator: <T = unknown>(
+    path: string,
+    method: string,
+    contentType?: string,
+  ) => ValidateFunction<T>;
+  /**
+   * Validates `data` against the route's OpenAPI request body schema and returns its static type.
+   */
+  readonly parseRequestBody: {
+    <
+      P extends keyof TPaths,
+      M extends Methods<TPaths, P> & RequestBodyMethods<TPaths, P>,
+      const C extends RequestBodyContentTypes<TPaths, P, M>,
+    >(
+      path: P,
+      method: M,
+      data: unknown,
+      contentType: C,
+    ): RequestBody<TPaths, P, M, C>;
+    <P extends keyof TPaths, M extends Methods<TPaths, P> & JsonRequestBodyMethods<TPaths, P>>(
+      path: P,
+      method: M,
+      data: unknown,
+    ): RequestBody<TPaths, P, M>;
+  };
+  /**
+   * Compiles and caches the AJV validator for a route's path, query, header, or cookie parameter.
+   */
+  readonly parameterValidator: <T = unknown>(
+    path: string,
+    method: string,
+    location: ParameterLocation,
+    name: string,
+  ) => ValidateFunction<T>;
   /** Compiles and caches the AJV validator for a named component schema. */
   readonly componentValidator: <T = unknown>(name: string) => ValidateFunction<T>;
   /** Validates `data` against a named OpenAPI component schema and returns its static type. */
@@ -136,24 +259,112 @@ export interface OpenApiParser<TPaths, TComponents = never> {
     name: K,
     data: unknown,
   ) => SchemaBody<TComponents, K>;
+  /** Formats an AJV error array into a human-readable string. */
+  readonly formatErrors: (errors: ValidateFunction["errors"]) => string;
 }
 
 const OPENAPI_SCHEMA_ID = "openapi";
 
 const escapePointer = (segment: string): string =>
-  segment.replaceAll("~", "~0").replaceAll("/", "~1");
+  encodeURIComponent(segment.replaceAll("~", "~0").replaceAll("/", "~1"));
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const getPathItem = (
+  document: OpenApiDocument,
+  path: string,
+): Record<string, unknown> | undefined => {
+  const paths = document.paths;
+  if (!isRecord(paths) || !Object.hasOwn(paths, path)) {
+    return undefined;
+  }
+  const pathItem = paths[path];
+  return isRecord(pathItem) ? pathItem : undefined;
+};
+
+const getOperation = (
+  document: OpenApiDocument,
+  path: string,
+  method: string,
+): Record<string, unknown> | undefined => {
+  const pathItem = getPathItem(document, path);
+  if (pathItem === undefined || !Object.hasOwn(pathItem, method)) {
+    return undefined;
+  }
+  const operation = pathItem[method];
+  return isRecord(operation) ? operation : undefined;
+};
 
 const pickJsonContentType = (
-  content: Record<string, OpenApiResponseContent>,
+  content: Record<string, unknown>,
   requested?: string,
 ): string | undefined => {
   if (requested !== undefined) {
-    return requested in content ? requested : undefined;
+    return Object.hasOwn(content, requested) ? requested : undefined;
   }
-  if ("application/json" in content) {
+  if (Object.hasOwn(content, "application/json")) {
     return "application/json";
   }
   return Object.keys(content).find((key) => key.endsWith("+json"));
+};
+
+interface ResolvedLocalRef {
+  readonly value: Record<string, unknown>;
+  readonly pointer: string;
+}
+
+const resolveLocalRef = (
+  document: OpenApiDocument,
+  candidate: Record<string, unknown>,
+  initialPointer: string,
+  contextLabel: string,
+): ResolvedLocalRef => {
+  let current = candidate;
+  let currentPointer = initialPointer;
+  const visited = new Set<string>([initialPointer]);
+
+  while (Object.hasOwn(current, "$ref") && typeof current.$ref === "string") {
+    const ref = current.$ref;
+    if (!ref.startsWith("#/")) {
+      throw new Error(`External or unsupported $ref "${ref}" for ${contextLabel}`);
+    }
+
+    const rawSegments = ref.slice(2).split("/");
+    let target: unknown = document;
+    const escapedSegments: string[] = [];
+
+    for (const rawSegment of rawSegments) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(rawSegment);
+      } catch {
+        throw new Error(`Malformed URI escape in $ref "${ref}" while resolving ${contextLabel}`);
+      }
+      // RFC 6901 requires unescaping `~1` before `~0` so `~01` becomes `~1`, not `/`.
+      const segment = decoded.replaceAll("~1", "/").replaceAll("~0", "~");
+      if (!isRecord(target) || !Object.hasOwn(target, segment)) {
+        throw new Error(`Unresolved $ref "${ref}" while resolving ${contextLabel}`);
+      }
+      target = target[segment];
+      escapedSegments.push(escapePointer(segment));
+    }
+
+    if (!isRecord(target)) {
+      throw new Error(`Unresolved $ref "${ref}" while resolving ${contextLabel}`);
+    }
+
+    const nextPointer = `${OPENAPI_SCHEMA_ID}#/${escapedSegments.join("/")}`;
+    if (visited.has(nextPointer)) {
+      throw new Error(`Cyclic $ref "${ref}" while resolving ${contextLabel}`);
+    }
+    visited.add(nextPointer);
+
+    current = target;
+    currentPointer = nextPointer;
+  }
+
+  return { value: current, pointer: currentPointer };
 };
 
 /**
@@ -162,8 +373,9 @@ const pickJsonContentType = (
  */
 export const createOpenApiParser = <TPaths, TComponents = never>(
   document: OpenApiDocument,
+  options?: CreateOpenApiParserOptions,
 ): OpenApiParser<TPaths, TComponents> => {
-  const ajv = new Ajv2020({ strict: false });
+  const ajv = new Ajv2020({ strict: false, allErrors: options?.allErrors ?? false });
   addFormats(ajv);
   ajv.addSchema(document, OPENAPI_SCHEMA_ID);
 
@@ -173,20 +385,132 @@ export const createOpenApiParser = <TPaths, TComponents = never>(
     status = 200,
     contentType?: string,
   ): ValidateFunction<T> => {
-    const content = document.paths?.[path]?.[method]?.responses?.[String(status)]?.content;
-    const resolvedType = content ? pickJsonContentType(content, contentType) : undefined;
+    const contextLabel = `${method.toUpperCase()} ${path}`;
+    const operation = getOperation(document, path, method);
+    const responses = operation?.responses;
+    const statusKey = String(status);
+    const rawResponse =
+      isRecord(responses) && Object.hasOwn(responses, statusKey) ? responses[statusKey] : undefined;
 
-    if (resolvedType !== undefined) {
-      const pointer = `${OPENAPI_SCHEMA_ID}#/paths/${escapePointer(path)}/${escapePointer(method)}/responses/${escapePointer(String(status))}/content/${escapePointer(resolvedType)}/schema`;
-      const validate = ajv.getSchema<T>(pointer);
-      if (validate !== undefined) {
-        return validate;
+    if (isRecord(rawResponse)) {
+      const initialPointer = `${OPENAPI_SCHEMA_ID}#/paths/${escapePointer(path)}/${escapePointer(method)}/responses/${escapePointer(statusKey)}`;
+      const resolved = resolveLocalRef(document, rawResponse, initialPointer, contextLabel);
+      const content = resolved.value.content;
+      const resolvedType = isRecord(content)
+        ? pickJsonContentType(content, contentType)
+        : undefined;
+
+      if (resolvedType !== undefined) {
+        const pointer = `${resolved.pointer}/content/${escapePointer(resolvedType)}/schema`;
+        const validate = ajv.getSchema<T>(pointer);
+        if (validate !== undefined) {
+          return validate;
+        }
       }
     }
 
     const target = contentType ? ` (${contentType})` : "";
     throw new Error(
-      `No JSON response schema in the OpenAPI document for ${method.toUpperCase()} ${path} with status ${status}${target}`,
+      `No JSON response schema in the OpenAPI document for ${contextLabel} with status ${status}${target}`,
+    );
+  };
+
+  const requestBodyValidator = <T = unknown>(
+    path: string,
+    method: string,
+    contentType?: string,
+  ): ValidateFunction<T> => {
+    const contextLabel = `${method.toUpperCase()} ${path}`;
+    const operation = getOperation(document, path, method);
+    const rawRequestBody = operation?.requestBody;
+
+    if (isRecord(rawRequestBody)) {
+      const initialPointer = `${OPENAPI_SCHEMA_ID}#/paths/${escapePointer(path)}/${escapePointer(method)}/requestBody`;
+      const resolved = resolveLocalRef(document, rawRequestBody, initialPointer, contextLabel);
+      const content = resolved.value.content;
+      const resolvedType = isRecord(content)
+        ? pickJsonContentType(content, contentType)
+        : undefined;
+
+      if (resolvedType !== undefined) {
+        const pointer = `${resolved.pointer}/content/${escapePointer(resolvedType)}/schema`;
+        const validate = ajv.getSchema<T>(pointer);
+        if (validate !== undefined) {
+          return validate;
+        }
+      }
+    }
+
+    const target = contentType ? ` (${contentType})` : "";
+    throw new Error(`No request body schema in the OpenAPI document for ${contextLabel}${target}`);
+  };
+
+  const parameterValidator = <T = unknown>(
+    path: string,
+    method: string,
+    location: ParameterLocation,
+    name: string,
+  ): ValidateFunction<T> => {
+    const contextLabel = `${method.toUpperCase()} ${path}`;
+    const operation = getOperation(document, path, method);
+    if (operation === undefined) {
+      throw new Error(`No operation in the OpenAPI document for ${contextLabel}`);
+    }
+
+    const pathItem = getPathItem(document, path);
+    const paramSources: readonly { readonly list: unknown; readonly basePointer: string }[] = [
+      {
+        list: operation.parameters,
+        basePointer: `${OPENAPI_SCHEMA_ID}#/paths/${escapePointer(path)}/${escapePointer(method)}/parameters`,
+      },
+      {
+        list: pathItem?.parameters,
+        basePointer: `${OPENAPI_SCHEMA_ID}#/paths/${escapePointer(path)}/parameters`,
+      },
+    ];
+
+    const normalizedName = location === "header" ? name.toLowerCase() : name;
+
+    for (const source of paramSources) {
+      if (!Array.isArray(source.list)) {
+        continue;
+      }
+      for (let index = 0; index < source.list.length; index += 1) {
+        const entry: unknown = source.list[index];
+        if (!isRecord(entry)) {
+          continue;
+        }
+        const resolved = resolveLocalRef(
+          document,
+          entry,
+          `${source.basePointer}/${index}`,
+          contextLabel,
+        );
+        const entryLocation = resolved.value.in;
+        const entryName = resolved.value.name;
+        if (entryLocation !== location || typeof entryName !== "string") {
+          continue;
+        }
+        const matches =
+          location === "header" ? entryName.toLowerCase() === normalizedName : entryName === name;
+        if (!matches) {
+          continue;
+        }
+
+        const pointer = `${resolved.pointer}/schema`;
+        const validate = ajv.getSchema<T>(pointer);
+        if (validate !== undefined) {
+          return validate;
+        }
+
+        throw new Error(
+          `No schema for ${location} parameter "${name}" in the OpenAPI document for ${contextLabel}`,
+        );
+      }
+    }
+
+    throw new Error(
+      `No ${location} parameter "${name}" in the OpenAPI document for ${contextLabel}`,
     );
   };
 
@@ -246,6 +570,37 @@ export const createOpenApiParser = <TPaths, TComponents = never>(
     return data;
   }
 
+  function parseRequestBody<
+    P extends keyof TPaths,
+    M extends Methods<TPaths, P> & RequestBodyMethods<TPaths, P>,
+    const C extends RequestBodyContentTypes<TPaths, P, M>,
+  >(path: P, method: M, data: unknown, contentType: C): RequestBody<TPaths, P, M, C>;
+  function parseRequestBody<
+    P extends keyof TPaths,
+    M extends Methods<TPaths, P> & JsonRequestBodyMethods<TPaths, P>,
+  >(path: P, method: M, data: unknown): RequestBody<TPaths, P, M>;
+  function parseRequestBody<
+    P extends keyof TPaths,
+    M extends Methods<TPaths, P>,
+    C extends RequestBodyContentTypes<TPaths, P, M> = DefaultJsonRequestBodyContentType<
+      TPaths,
+      P,
+      M
+    >,
+  >(path: P, method: M, data: unknown, contentType?: C): RequestBody<TPaths, P, M, C> {
+    const validate = requestBodyValidator<RequestBody<TPaths, P, M, C>>(
+      String(path),
+      method,
+      contentType,
+    );
+    if (!validate(data)) {
+      throw new Error(
+        `Request body for ${method.toUpperCase()} ${String(path)} failed contract validation: ${ajv.errorsText(validate.errors)}`,
+      );
+    }
+    return data;
+  }
+
   const parseSchema = <K extends SchemaName<TComponents>>(
     name: K,
     data: unknown,
@@ -259,10 +614,16 @@ export const createOpenApiParser = <TPaths, TComponents = never>(
     return data;
   };
 
+  const formatErrors = (errors: ValidateFunction["errors"]): string => ajv.errorsText(errors);
+
   return {
     responseValidator,
     parseResponse,
+    requestBodyValidator,
+    parseRequestBody,
+    parameterValidator,
     componentValidator,
     parseSchema,
+    formatErrors,
   };
 };

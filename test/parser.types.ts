@@ -1,4 +1,4 @@
-import { createOpenApiParser } from "../src/index";
+import { createOpenApiParser, type OpenApiDocument } from "../src/index";
 import { openApiDoc, type TestComponents, type TestPaths } from "./parser.test";
 
 const parser = createOpenApiParser<TestPaths, TestComponents>(openApiDoc);
@@ -44,4 +44,81 @@ export const verifyParseResponseTypes = (data: unknown, mixedWidgetsMethod: "get
   parser.parseResponse("/api/widgets", "post", data, 422, "application/xml");
 
   return { count, id, title };
+};
+
+// Compile-time checks for `parseRequestBody` and JSON-widened `OpenApiDocument` parameters.
+export const verifyParseRequestBodyTypes = (
+  data: unknown,
+  mixedWidgetsMethod: "get" | "post",
+  widenedLocation: string,
+) => {
+  // Valid calls: required and optional requestBody, omitted and explicit JSON, non-JSON explicit.
+  const created = parser.parseRequestBody("/api/widgets", "post", data);
+  const createdExplicit = parser.parseRequestBody("/api/widgets", "post", data, "application/json");
+  const updatedOptional = parser.parseRequestBody("/api/widgets/{id}", "put", data);
+  const patched = parser.parseRequestBody("/api/widgets/{id}", "patch", data);
+  const patchedExplicit = parser.parseRequestBody(
+    "/api/widgets/{id}",
+    "patch",
+    data,
+    "application/merge-patch+json",
+  );
+  const form = parser.parseRequestBody(
+    "/api/forms",
+    "post",
+    data,
+    "application/x-www-form-urlencoded",
+  );
+  const multipart = parser.parseRequestBody("/api/forms", "post", data, "multipart/form-data");
+
+  // JSON-imported OpenAPI documents widen parameter `in` to `string`.
+  const jsonWidenedDoc: OpenApiDocument = {
+    paths: {
+      "/api/widgets": {
+        parameters: [{ name: "limit", in: widenedLocation, schema: { type: "integer" } }],
+        get: { responses: {} },
+      },
+    },
+  };
+  const jsonWidenedParser = createOpenApiParser<TestPaths, TestComponents>(jsonWidenedDoc);
+
+  const createdName: string = created.name;
+  const createdExplicitName: string = createdExplicit.name;
+  const updatedName: string = updatedOptional.name;
+  const patchedName: string | undefined = patched.name;
+  const patchedExplicitName: string | undefined = patchedExplicit.name;
+  const formEmail: string = form.email;
+  const multipartTitle: string = multipart.title;
+
+  // @ts-expect-error GET /api/widgets has no request body.
+  parser.parseRequestBody("/api/widgets", "get", data);
+
+  // @ts-expect-error GET /api/widgets has no request body even with an explicit contentType.
+  parser.parseRequestBody("/api/widgets", "get", data, "application/json");
+
+  // @ts-expect-error POST /api/forms declares only non-JSON request bodies, so contentType is required.
+  parser.parseRequestBody("/api/forms", "post", data);
+
+  // @ts-expect-error Undeclared contentType on POST /api/widgets.
+  parser.parseRequestBody("/api/widgets", "post", data, "application/xml");
+
+  // @ts-expect-error Undeclared contentType on POST /api/forms.
+  parser.parseRequestBody("/api/forms", "post", data, "application/json");
+
+  // @ts-expect-error GET /api/auth/login declares `requestBody?: never`.
+  parser.parseRequestBody("/api/auth/login", "get", data);
+
+  // @ts-expect-error A mixed method union containing a method without a request body is rejected.
+  parser.parseRequestBody("/api/widgets", mixedWidgetsMethod, data);
+
+  return {
+    createdName,
+    createdExplicitName,
+    updatedName,
+    patchedName,
+    patchedExplicitName,
+    formEmail,
+    multipartTitle,
+    jsonWidenedParser,
+  };
 };

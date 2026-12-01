@@ -39,3 +39,8 @@ tasks:
       - pnpm check
       - task: test
       - task: build
+
+  gate:
+    desc: Run the full verification gate
+    cmds:
+      - task: check
