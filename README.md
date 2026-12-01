@@ -87,7 +87,7 @@ const form = apiParser.parseRequestBody(
 
 ### 3. Parse component schemas or grab AJV validators directly
 
-When you need to validate a standalone DTO from `components.schemas` — a webhook payload, a cached object, or a test fixture — call `parseSchema`:
+When you need to validate a standalone schema from `components.schemas` — a webhook payload, a cached object, or a test fixture — call `parseSchema`:
 
 ```ts
 const widget = apiParser.parseSchema("Widget", rawWidget);
